@@ -642,6 +642,40 @@ impl GroupDescriptor {
         put_u16(buf, 0x1C, self.itable_unused_lo);
         put_u16(buf, 0x1E, self.checksum);
     }
+
+    /// Compute the group descriptor checksum required by the `gdt_csum`
+    /// feature.  CRC-16/IBM over `s_uuid`, the little-endian group number,
+    /// and the first 30 bytes of the descriptor (everything before the
+    /// checksum field itself).  Caller should set `self.checksum` to 0
+    /// before calling, or rely on `write_to` zeroing the buffer first.
+    pub fn compute_csum(&self, uuid: &[u8; 16], group_nr: u32) -> u16 {
+        let mut tmp = [0u8; Self::SIZE];
+        self.write_to(&mut tmp);
+        // The 2 bytes at 0x1E hold the checksum and must be excluded.
+
+        let mut crc = 0xFFFFu16;
+        crc = crc16(crc, uuid);
+        crc = crc16(crc, &group_nr.to_le_bytes());
+        crc = crc16(crc, &tmp[..0x1E]);
+        crc
+    }
+}
+
+/// CRC-16/IBM (poly 0xA001, init seeded by caller, no final XOR).
+/// Matches the kernel's `lib/crc16.c` used for ext4 group descriptor
+/// checksums under the `gdt_csum` feature.
+fn crc16(mut crc: u16, buf: &[u8]) -> u16 {
+    for &b in buf {
+        crc ^= b as u16;
+        for _ in 0..8 {
+            crc = if crc & 1 != 0 {
+                (crc >> 1) ^ 0xA001
+            } else {
+                crc >> 1
+            };
+        }
+    }
+    crc
 }
 
 // ===========================================================================
