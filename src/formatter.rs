@@ -11,6 +11,7 @@ use std::path::Path;
 
 use uuid::Uuid;
 
+use crate::checksum;
 use crate::constants::*;
 use crate::dir;
 use crate::error::{FormatError, FormatResult};
@@ -1023,10 +1024,11 @@ impl Formatter {
             let free_blocks_count = blocks_in_group.saturating_sub(inode_table_size_per_group + 2);
             let free_inodes_count = inodes_per_group;
 
-            // Mark this group as having an uninitialized inode and block
-            // bitmap.  This is required for resize2fs to extend the
-            // filesystem without fallocating real on-disk space for each
-            // new inode table -- a 60 MiB-per-grow cost on btrfs.
+            // BLOCK_UNINIT lets the bitmap be reconstructed on demand;
+            // INODE_UNINIT, paired with itable_unused_lo, lets the entire
+            // inode table be treated as uninitialized.  Together they let
+            // resize2fs extend the filesystem without fallocating the new
+            // inode tables -- a ~2 MiB-per-added-group cost on btrfs.
             group_descriptors.push(GroupDescriptor {
                 block_bitmap_lo: bb_offset,
                 inode_bitmap_lo: ib_offset,
@@ -1078,7 +1080,7 @@ impl Formatter {
         self.seek_to_block(1)?;
         let mut gd_buf = vec![0u8; GroupDescriptor::SIZE];
         for (group_nr, gd) in group_descriptors.iter_mut().enumerate() {
-            gd.checksum = gd.compute_csum(&uuid_bytes, group_nr as u32);
+            gd.checksum = checksum::group_descriptor(&uuid_bytes, group_nr as u32, gd);
             gd.write_to(&mut gd_buf);
             self.file.write_all(&gd_buf)?;
         }
